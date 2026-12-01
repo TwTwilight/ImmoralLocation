@@ -9,6 +9,7 @@ import android.os.RemoteException
 import android.os.SystemClock
 import com.immoral.location.core.protocol.CORE_ENGINE_VERSION
 import com.immoral.location.core.protocol.IPC_API_VERSION
+import com.immoral.location.core.route.RouteGeometry
 import com.immoral.location.hook.framework.LocationHooks
 import com.immoral.location.ipc.IImmoralEngine
 import com.immoral.location.ipc.IImmoralStateCallback
@@ -42,8 +43,8 @@ import java.util.concurrent.atomic.AtomicLong
  */
 object FrameworkBinder {
 
-    /** Hard cap for an incoming route, well below the 1 MB binder transaction limit. */
-    private const val MAX_ROUTE_POINTS = 20_000
+    /** Hard cap for an incoming route, aligned with [RouteGeometry.MAX_POINTS] for oneway Binder. */
+    private const val MAX_ROUTE_POINTS = RouteGeometry.MAX_POINTS
 
     /** Default coalescing floor when a client does not ask for one. */
     private const val DEFAULT_MIN_INTERVAL_MS = 250

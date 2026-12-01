@@ -251,8 +251,11 @@ object RouteGeometry {
      */
     const val DEFAULT_MAX_SEGMENT_METERS: Double = 10.0
 
-    /** Safety cap so a pathological request cannot allocate an unbounded polyline. */
-    const val MAX_POINTS: Int = 20_000
+    /**
+     * Safety cap well below Android's oneway Binder async buffer (~508 KB).
+     * Each WirePoint serializes to 28 bytes, so 8,000 points take ~224 KB.
+     */
+    const val MAX_POINTS: Int = 8_000
 
     /**
      * A stop farther than this from its nearest vertex is considered "snapped away" and gets a
@@ -280,43 +283,63 @@ object RouteGeometry {
     }
 
     /**
-     * Inserts intermediate points so no segment is longer than [maxSegmentMeters].
-     *
-     * Unlike [RouteIO.densify] this also drops invalid points and consecutive duplicates, and it
-     * stops once [MAX_POINTS] would be exceeded (returning what it has so far) instead of
-     * allocating a huge list.
-     *
-     * @param points Input polyline; may be unsorted but must be in travel order.
-     * @param maxSegmentMeters Upper bound for a single segment. Non-finite or `<= 0` disables
-     *   interpolation and only [dedupe] is applied.
-     * @return the densified polyline, first and last point preserved.
+     * Uniformly downsamples [points] to at most [maxPoints] while always preserving
+     * the first and last endpoints so long routes are never truncated.
+     */
+    fun capPoints(
+        points: List<GeoPoint>,
+        maxPoints: Int = MAX_POINTS,
+    ): List<GeoPoint> {
+        if (maxPoints < 2 || points.size <= maxPoints) return points
+        val result = ArrayList<GeoPoint>(maxPoints)
+        val lastIndex = points.lastIndex
+        val denominator = maxPoints - 1
+        for (i in 0 until maxPoints) {
+            val sourceIndex = ((i.toLong() * lastIndex) / denominator).toInt()
+            result.add(points[sourceIndex])
+        }
+        return result
+    }
+
+    /**
+     * Inserts intermediate points so no segment exceeds [maxSegmentMeters], widening the
+     * step automatically on long routes so the result stays within [MAX_POINTS] with both
+     * endpoints preserved.
      */
     fun densify(
         points: List<GeoPoint>,
         maxSegmentMeters: Double = DEFAULT_MAX_SEGMENT_METERS,
     ): List<GeoPoint> {
-        val clean = dedupe(points)
+        val clean = capPoints(dedupe(points), MAX_POINTS)
         if (clean.size < 2) return clean
         if (!maxSegmentMeters.isFinite() || maxSegmentMeters <= 0.0) return clean
-        val result = ArrayList<GeoPoint>(minOf(clean.size * 2, 256))
+
+        val extraBudget = MAX_POINTS - clean.size
+        if (extraBudget <= 0) return clean
+
+        var totalDistance = 0.0
+        for (index in 1 until clean.size) {
+            totalDistance += GeoMath.distanceMeters(clean[index - 1], clean[index])
+        }
+        val effectiveStep = maxOf(maxSegmentMeters, totalDistance / extraBudget)
+
+        val result = ArrayList<GeoPoint>(minOf(clean.size * 2, MAX_POINTS))
         result.add(clean[0])
         for (index in 1 until clean.size) {
             val from = clean[index - 1]
             val to = clean[index]
             val distance = GeoMath.distanceMeters(from, to)
-            if (distance <= maxSegmentMeters) {
+            if (distance <= effectiveStep) {
                 result.add(to)
                 continue
             }
-            val steps = kotlin.math.ceil(distance / maxSegmentMeters).toInt().coerceAtLeast(1)
+            val steps = kotlin.math.ceil(distance / effectiveStep).toInt().coerceAtLeast(1)
             for (step in 1 until steps) {
-                if (result.size >= MAX_POINTS) return result
                 result.add(GeoMath.interpolate(from, to, step.toDouble() / steps))
             }
             result.add(to)
-            if (result.size >= MAX_POINTS) return result
         }
-        return result
+        return capPoints(result, MAX_POINTS)
     }
 
     /**

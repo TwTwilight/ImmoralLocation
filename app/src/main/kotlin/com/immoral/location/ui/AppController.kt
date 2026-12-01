@@ -15,6 +15,7 @@ import com.immoral.location.core.model.MoveMode
 import com.immoral.location.core.model.RouteState
 import com.immoral.location.core.model.SimulationConfig
 import com.immoral.location.core.model.SpeedLevel
+import com.immoral.location.core.route.RouteGeometry
 import com.immoral.location.core.route.RouteIO
 import com.immoral.location.core.route.RoutePlan
 import com.immoral.location.map.TilePreset
@@ -360,7 +361,8 @@ class AppController(
     fun startRoute() {
         // Road-level geometry wins when a route was planned by the route planner; hand-tapped
         // points / GPX imports (settings.routePoints) remain the fallback so both flows work.
-        val points = settings.routePath.value.ifEmpty { settings.routePoints.value }
+        val rawPoints = settings.routePath.value.ifEmpty { settings.routePoints.value }
+        val points = RouteGeometry.capPoints(rawPoints)
         if (points.size < 2) return
         val config = settings.config.value
         val plan = RoutePlan(
@@ -382,7 +384,7 @@ class AppController(
         // Persist the mode change (not just push it) so every other writer — the foreground
         // service in particular — sees the same config and cannot re-publish a stale mode on top.
         updateConfig { it.copy(mode = MoveMode.ROUTE) }
-        bridge.startRoute(plan)
+        if (!bridge.startRoute(plan)) return
         lastRouteSignature = signature
         SimulationService.start(app, SimulationService.ACTION_START_ENGINE)
     }
