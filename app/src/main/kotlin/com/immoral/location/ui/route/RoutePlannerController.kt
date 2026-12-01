@@ -3,6 +3,7 @@ package com.immoral.location.ui.route
 import android.content.Context
 import com.immoral.location.R
 import com.immoral.location.core.model.GeoPoint
+import com.immoral.location.core.model.SpeedLevel
 import com.immoral.location.core.route.RouteProfile
 import com.immoral.location.core.route.RouteRequest
 import com.immoral.location.core.route.RouteResult
@@ -372,10 +373,18 @@ class RoutePlannerController(
             _notice.value = context.getString(R.string.rp_no_route_yet)
             return
         }
-        // Match the simulation speed to the chosen travel mode *before* playback starts, so the
-        // elapsed simulation time equals the ETA the result card promised (the engine reads
-        // `routeSpeedMps` from the persisted config when the plan is loaded).
-        settings.setRouteSpeedMps(_profile.value.defaultSpeedMps)
+        // Preserve the user's explicit PLANE/CUSTOM speed instead of overwriting it with the
+        // profile default when starting a planned route.
+        val currentConfig = settings.config.value
+        val targetSpeedMps = if (
+            currentConfig.speed == SpeedLevel.PLANE ||
+            currentConfig.speed == SpeedLevel.CUSTOM
+        ) {
+            currentConfig.effectiveSpeedMps()
+        } else {
+            _profile.value.defaultSpeedMps
+        }
+        settings.setRouteSpeedMps(targetSpeedMps)
         settings.setPlannedRoute(request, result)
         startPlayback.invoke()
         onMessage.invoke(context.getString(R.string.rp_started))
