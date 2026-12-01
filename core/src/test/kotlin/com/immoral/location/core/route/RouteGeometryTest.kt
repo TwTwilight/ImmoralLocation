@@ -218,6 +218,24 @@ class RouteGeometryTest {
             "point cap violated: ${points.size}",
         )
         assertTrue(points.size >= 2)
+        assertEquals(capeTown, points.first(), "origin must be preserved")
+        assertEquals(beihai, points.last(), "destination must not be truncated")
+    }
+
+    @Test
+    fun `capPoints and densify compress oversized raw polylines while keeping endpoints`() {
+        val raw = (0..25_000).map { i ->
+            GeoPoint(31.2304 + i * 0.000_05, 121.4737 + i * 0.000_05, 10.0)
+        }
+        val capped = RouteGeometry.capPoints(raw)
+        assertEquals(RouteGeometry.MAX_POINTS, capped.size)
+        assertEquals(raw.first(), capped.first())
+        assertEquals(raw.last(), capped.last())
+
+        val densified = RouteGeometry.densify(raw)
+        assertTrue(densified.size <= RouteGeometry.MAX_POINTS)
+        assertEquals(raw.first(), densified.first())
+        assertEquals(raw.last(), densified.last())
     }
 
     // ------------------------------------------------------------------ degenerate

@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.os.IBinder
 import android.os.RemoteException
 import android.os.SystemClock
+import android.os.TransactionTooLargeException
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.immoral.location.core.model.EngineState
@@ -400,6 +401,14 @@ class BridgeClient(context: Context) {
         return try {
             block(iface, requestId)
             true
+        } catch (t: TransactionTooLargeException) {
+            // Only this payload exceeded the binder limit; keep the link alive instead of
+            // dropping it and reporting the module as inactive.
+            pending.remove(requestId)
+            val message = "数据过大，超出单次传输上限"
+            _lastError.value = message
+            if (userFacing) _commandFailures.tryEmit("$label 失败：$message")
+            false
         } catch (t: RemoteException) {
             failCommand(label, t, userFacing)
             false
