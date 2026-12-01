@@ -80,7 +80,18 @@ class AppController(
     // ----------------------------------------------------------- configuration
 
     fun updateConfig(transform: (SimulationConfig) -> SimulationConfig) {
-        val next = settings.updateConfig(transform)
+        val previous = settings.config.value
+        val next = settings.updateConfig { current ->
+            val updated = transform(current)
+            // Sync route playback speed when the user changes the speed preset or custom slider.
+            val speedChanged = updated.speed != previous.speed ||
+                (updated.speed == SpeedLevel.CUSTOM && updated.customSpeedMps != previous.customSpeedMps)
+            if (speedChanged && updated.routeSpeedMps == previous.routeSpeedMps) {
+                updated.copy(routeSpeedMps = updated.effectiveSpeedMps())
+            } else {
+                updated
+            }
+        }
         bridge.setConfig(next)
     }
 
