@@ -180,6 +180,8 @@
     <string name="settings_reset_body">所有模拟参数将回到默认值（收藏与路线不受影响）。</string>
     <string name="settings_app_picker_title">选择需要模拟的应用</string>
     <string name="settings_app_picker_empty">没有找到可显示的应用</string>
+    <string name="settings_apps_show_system">系统应用</string>
+    <string name="settings_apps_system_tag">系统</string>
     <string name="settings_loading_apps">正在读取应用列表…</string>
     <string name="settings_engine_version">引擎版本 %1$s</string>
     <string name="settings_engine_version_unknown">未知</string>

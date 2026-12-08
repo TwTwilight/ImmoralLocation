@@ -2,6 +2,7 @@ package com.immoral.location.ui.screens
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -72,6 +73,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -629,11 +631,12 @@ fun launchLsposed(context: Context): Boolean {
 private data class AppEntry(
     val packageName: String,
     val label: String,
-    val icon: ImageBitmap?,
+    val isSystem: Boolean,
 )
 
 /**
- * Multi-select picker for 独立模拟: label + icon + search, so 200+ packages stay navigable.
+ * Multi-select picker for 独立模拟: label + icon + search, listing all installed packages
+ * (including non-launcher & system packages) with a toggle for system apps.
  * Already-selected apps are listed first, so reopening the picker shows what is on.
  */
 @Composable
@@ -645,10 +648,11 @@ fun AppPickerDialog(
     val context = LocalContext.current
     var apps by remember { mutableStateOf<List<AppEntry>?>(null) }
     var query by remember { mutableStateOf("") }
+    var showSystem by remember { mutableStateOf(true) }
     val working = remember(selected) { mutableStateListOf<String>().apply { addAll(selected) } }
 
     LaunchedEffect(Unit) {
-        apps = withContext(Dispatchers.IO) { loadLaunchableApps(context) }
+        apps = withContext(Dispatchers.IO) { loadAllInstalledApps(context) }
             .sortedWith(compareByDescending<AppEntry> { it.packageName in selected }.thenBy { it.label.lowercase() })
     }
 
@@ -673,7 +677,7 @@ fun AppPickerDialog(
                     shape = RoundedCornerShape(28.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(modifier = Modifier.size(8.dp))
+                Spacer(modifier = Modifier.size(6.dp))
                 val all = apps
                 when {
                     all == null -> Row(
@@ -689,12 +693,22 @@ fun AppPickerDialog(
                     }
                     all.isEmpty() -> Text(stringResource(R.string.settings_app_picker_empty))
                     else -> {
-                        val filtered = all.filter {
-                            query.isBlank() ||
-                                it.label.contains(query, ignoreCase = true) ||
-                                it.packageName.contains(query, ignoreCase = true)
+                        val filtered = all.filter { app ->
+                            val visibleByType = showSystem || !app.isSystem || app.packageName in working
+                            val matchesQuery = query.isBlank() ||
+                                app.label.contains(query, ignoreCase = true) ||
+                                app.packageName.contains(query, ignoreCase = true)
+                            visibleByType && matchesQuery
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilterChip(
+                                selected = showSystem,
+                                onClick = { showSystem = !showSystem },
+                                label = { Text(stringResource(R.string.settings_apps_show_system)) },
+                            )
                             Text(
                                 text = stringResource(R.string.settings_apps_selected, working.size),
                                 style = MaterialTheme.typography.labelLarge,
@@ -717,6 +731,17 @@ fun AppPickerDialog(
                                 val toggle = {
                                     if (checked) working.remove(app.packageName) else working.add(app.packageName)
                                 }
+                                val icon by produceState<ImageBitmap?>(initialValue = null, key1 = app.packageName) {
+                                    value = withContext(Dispatchers.IO) {
+                                        try {
+                                            context.packageManager.getApplicationIcon(app.packageName)
+                                                .toBitmap(96, 96)
+                                                .asImageBitmap()
+                                        } catch (_: Throwable) {
+                                            null
+                                        }
+                                    }
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -724,9 +749,10 @@ fun AppPickerDialog(
                                         .padding(vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    if (app.icon != null) {
+                                    val bmp = icon
+                                    if (bmp != null) {
                                         Image(
-                                            bitmap = app.icon,
+                                            bitmap = bmp,
                                             contentDescription = null,
                                             modifier = Modifier.size(36.dp),
                                         )
@@ -743,8 +769,9 @@ fun AppPickerDialog(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
+                                        val systemTag = stringResource(R.string.settings_apps_system_tag)
                                         Text(
-                                            app.packageName,
+                                            if (app.isSystem) "${app.packageName} · $systemTag" else app.packageName,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -772,29 +799,28 @@ fun AppPickerDialog(
     )
 }
 
-private fun loadLaunchableApps(context: Context): List<AppEntry> {
+private fun loadAllInstalledApps(context: Context): List<AppEntry> {
     val pm = context.packageManager
-    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    val resolved = try {
-        pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
-    } catch (t: Throwable) {
-        emptyList()
+    val installed = try {
+        pm.getInstalledApplications(PackageManager.MATCH_ALL)
+    } catch (_: Throwable) {
+        try {
+            pm.getInstalledApplications(0)
+        } catch (_: Throwable) {
+            emptyList()
+        }
     }
-    return resolved
+    return installed
         .mapNotNull { info ->
-            val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+            val pkg = info.packageName ?: return@mapNotNull null
             if (pkg == context.packageName) return@mapNotNull null
             val label = try {
-                info.loadLabel(pm).toString()
-            } catch (t: Throwable) {
+                info.loadLabel(pm).toString().ifBlank { pkg }
+            } catch (_: Throwable) {
                 pkg
             }
-            val icon = try {
-                info.loadIcon(pm).toBitmap(96, 96).asImageBitmap()
-            } catch (t: Throwable) {
-                null
-            }
-            AppEntry(pkg, label, icon)
+            val isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            AppEntry(pkg, label, isSystem)
         }
         .distinctBy { it.packageName }
         .sortedBy { it.label.lowercase() }
